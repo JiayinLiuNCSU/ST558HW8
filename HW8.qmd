@@ -1,0 +1,937 @@
+---
+title: "ST558_HW8"
+author: "Jiayin Liu, Stephanie Shuai"
+format:
+  html:
+    toc: true
+    code-fold: false
+editor: visual
+---
+
+# Modeling Practice
+
+```{r}
+#| message: false
+#| warning: false
+
+library(tidyverse)
+library(lubridate)
+library(tidymodels)
+library(glmnet)
+library(rpart)
+library(rpart.plot)
+library(baguette)
+library(ranger)
+library(vip)
+library(broom)
+
+tidymodels_prefer()
+```
+
+# Load and clean data
+
+```{r}
+bike_raw <- read_csv(
+  "SeoulBikeData.csv",
+  locale = locale(encoding = "CP949"),
+  show_col_types = FALSE
+)
+
+names(bike_raw) <- c(
+  "date",
+  "bike_count",
+  "hour",
+  "temperature",
+  "humidity",
+  "wind_speed",
+  "visibility",
+  "dew_point_temperature",
+  "solar_radiation",
+  "rainfall",
+  "snowfall",
+  "season",
+  "holiday",
+  "functioning_day"
+)
+
+bike <- bike_raw |>
+  distinct() |>
+  mutate(
+    date = dmy(date),
+    season = factor(
+      season,
+      levels = c("Winter", "Spring", "Summer", "Autumn")
+    ),
+    holiday = factor(
+      holiday,
+      levels = c("No Holiday", "Holiday")
+    ),
+    functioning_day = factor(
+      functioning_day,
+      levels = c("No", "Yes"),
+      labels = c("NoFunc", "Fun")
+    )
+  )
+
+bike_functioning <- bike |>
+  filter(functioning_day == "Fun") |>
+  select(-functioning_day)
+
+bike_daily <- bike_functioning |>
+  group_by(
+    date,
+    season,
+    holiday
+  ) |>
+  summarise(
+    bike_count = sum(bike_count, na.rm = TRUE),
+    rainfall = sum(rainfall, na.rm = TRUE),
+    snowfall = sum(snowfall, na.rm = TRUE),
+    temperature = mean(temperature, na.rm = TRUE),
+    humidity = mean(humidity, na.rm = TRUE),
+    wind_speed = mean(wind_speed, na.rm = TRUE),
+    visibility = mean(visibility, na.rm = TRUE),
+    dew_point_temperature = mean(
+      dew_point_temperature,
+      na.rm = TRUE
+    ),
+    solar_radiation = mean(
+      solar_radiation,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  )
+```
+
+# Training/test split and 10-fold cross-validation
+
+```{r}
+set.seed(777)
+
+bike_split <- initial_split(
+  bike_daily,
+  prop = 0.75,
+  strata = season
+)
+
+bike_train <- training(bike_split)
+bike_test <- testing(bike_split)
+
+set.seed(777)
+
+bike_train_folds <- vfold_cv(
+  bike_train,
+  v = 10,
+  strata = season
+)
+
+model_metrics <- metric_set(rmse, mae)
+```
+
+# Recipes
+
+```{r}
+MLR_recipe1 <- recipe(
+  bike_count ~ .,
+  data = bike_train
+) |>
+  step_date(
+    date,
+    features = "dow"
+  ) |>
+  step_mutate(
+    day_type = factor(
+      if_else(
+        date_dow %in% c("Sun", "Sat"),
+        "Weekend",
+        "Weekday"
+      ),
+      levels = c("Weekend", "Weekday")
+    )
+  ) |>
+  step_rm(
+    date,
+    date_dow
+  ) |>
+  step_normalize(
+    all_numeric_predictors()
+  ) |>
+  step_dummy(
+    all_nominal_predictors()
+  )
+
+MLR_recipe2 <- recipe(
+  bike_count ~ .,
+  data = bike_train
+) |>
+  step_date(
+    date,
+    features = "dow"
+  ) |>
+  step_mutate(
+    day_type = factor(
+      if_else(
+        date_dow %in% c("Sun", "Sat"),
+        "Weekend",
+        "Weekday"
+      ),
+      levels = c("Weekend", "Weekday")
+    )
+  ) |>
+  step_rm(
+    date,
+    date_dow
+  ) |>
+  step_normalize(
+    all_numeric_predictors()
+  ) |>
+  step_dummy(
+    all_nominal_predictors()
+  ) |>
+  step_interact(
+    ~ starts_with("season_"):starts_with("holiday_") +
+      starts_with("season_"):temperature +
+      temperature:rainfall
+  )
+
+MLR_recipe3 <- recipe(
+  bike_count ~ .,
+  data = bike_train
+) |>
+  step_date(
+    date,
+    features = "dow"
+  ) |>
+  step_mutate(
+    day_type = factor(
+      if_else(
+        date_dow %in% c("Sun", "Sat"),
+        "Weekend",
+        "Weekday"
+      ),
+      levels = c("Weekend", "Weekday")
+    )
+  ) |>
+  step_rm(
+    date,
+    date_dow
+  ) |>
+  step_normalize(
+    all_numeric_predictors()
+  ) |>
+  step_dummy(
+    all_nominal_predictors()
+  ) |>
+  step_interact(
+    ~ starts_with("season_"):starts_with("holiday_") +
+      starts_with("season_"):temperature +
+      temperature:rainfall
+  ) |>
+  step_poly(
+    temperature,
+    humidity,
+    wind_speed,
+    visibility,
+    dew_point_temperature,
+    solar_radiation,
+    rainfall,
+    snowfall,
+    degree = 2,
+    options = list(raw = TRUE)
+  )
+```
+
+# Multiple linear regression models
+
+```{r}
+MLR_spec <- linear_reg() |>
+  set_engine("lm")
+
+MLR_wkf1 <- workflow() |>
+  add_recipe(MLR_recipe1) |>
+  add_model(MLR_spec)
+
+MLR_wkf2 <- workflow() |>
+  add_recipe(MLR_recipe2) |>
+  add_model(MLR_spec)
+
+MLR_wkf3 <- workflow() |>
+  add_recipe(MLR_recipe3) |>
+  add_model(MLR_spec)
+
+set.seed(777)
+
+MLR_fit1 <- MLR_wkf1 |>
+  fit_resamples(
+    resamples = bike_train_folds,
+    metrics = model_metrics
+  )
+
+MLR_fit2 <- MLR_wkf2 |>
+  fit_resamples(
+    resamples = bike_train_folds,
+    metrics = model_metrics
+  )
+
+MLR_fit3 <- MLR_wkf3 |>
+  fit_resamples(
+    resamples = bike_train_folds,
+    metrics = model_metrics
+  )
+```
+
+## Compare the MLR models using cross-validation RMSE
+
+```{r}
+MLR_cv_results <- bind_rows(
+  MLR_fit1 |>
+    collect_metrics() |>
+    mutate(model = "MLR Recipe 1"),
+  MLR_fit2 |>
+    collect_metrics() |>
+    mutate(model = "MLR Recipe 2"),
+  MLR_fit3 |>
+    collect_metrics() |>
+    mutate(model = "MLR Recipe 3")
+) |>
+  select(model, .metric, mean, std_err)
+
+MLR_cv_results
+```
+
+```{r}
+best_MLR_name <- MLR_cv_results |>
+  filter(.metric == "rmse") |>
+  slice_min(
+    order_by = mean,
+    n = 1,
+    with_ties = FALSE
+  ) |>
+  pull(model)
+
+MLR_workflows <- list(
+  "MLR Recipe 1" = MLR_wkf1,
+  "MLR Recipe 2" = MLR_wkf2,
+  "MLR Recipe 3" = MLR_wkf3
+)
+
+best_MLR_wkf <- MLR_workflows[[best_MLR_name]]
+
+best_MLR_name
+```
+
+# Tuned LASSO model
+
+```{r}
+lasso_mod <- linear_reg(
+  penalty = tune(),
+  mixture = 1
+) |>
+  set_engine("glmnet")
+
+lasso_wkf <- workflow() |>
+  add_recipe(MLR_recipe1) |>
+  add_model(lasso_mod)
+
+lasso_penalty_grid <- grid_regular(
+  penalty(range = c(-5, 0)),
+  levels = 50
+)
+
+set.seed(777)
+
+lasso_fits <- lasso_wkf |>
+  tune_grid(
+    resamples = bike_train_folds,
+    grid = lasso_penalty_grid,
+    metrics = model_metrics
+  )
+```
+
+```{r}
+lasso_fits |>
+  collect_metrics() |>
+  filter(.metric == "rmse") |>
+  ggplot(
+    aes(
+      x = penalty,
+      y = mean
+    )
+  ) +
+  geom_line() +
+  geom_point() +
+  scale_x_log10() +
+  labs(
+    title = "LASSO Tuning Results",
+    x = "Penalty",
+    y = "Cross-validation RMSE"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+lasso_best_params <- lasso_fits |>
+  select_best(metric = "rmse")
+
+lasso_best_params
+```
+
+# Tuned regression tree model
+
+```{r}
+tree_mod <- decision_tree(
+  cost_complexity = tune(),
+  tree_depth = tune(),
+  min_n = 20
+) |>
+  set_engine("rpart") |>
+  set_mode("regression")
+
+tree_wkf <- workflow() |>
+  add_recipe(MLR_recipe1) |>
+  add_model(tree_mod)
+
+tree_grid <- grid_regular(
+  cost_complexity(),
+  tree_depth(),
+  levels = c(10, 5)
+)
+
+set.seed(777)
+
+tree_fits <- tree_wkf |>
+  tune_grid(
+    resamples = bike_train_folds,
+    grid = tree_grid,
+    metrics = model_metrics
+  )
+```
+
+```{r}
+tree_fits |>
+  collect_metrics() |>
+  filter(.metric == "rmse") |>
+  mutate(
+    tree_depth = factor(tree_depth)
+  ) |>
+  ggplot(
+    aes(
+      x = cost_complexity,
+      y = mean,
+      color = tree_depth
+    )
+  ) +
+  geom_line() +
+  geom_point(size = 2) +
+  scale_x_log10(
+    labels = scales::label_number()
+  ) +
+  labs(
+    title = "Regression Tree Tuning Results",
+    x = "Cost-complexity parameter",
+    y = "Cross-validation RMSE",
+    color = "Tree depth"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+tree_best_params <- tree_fits |>
+  select_best(metric = "rmse")
+
+tree_best_params
+```
+
+# Tuned bagged tree model
+
+```{r}
+bag_mod <- bag_tree(
+  cost_complexity = tune(),
+  tree_depth = 5,
+  min_n = 10
+) |>
+  set_engine(
+    "rpart",
+    times = 25
+  ) |>
+  set_mode("regression")
+
+bag_wkf <- workflow() |>
+  add_recipe(MLR_recipe1) |>
+  add_model(bag_mod)
+
+bag_grid <- grid_regular(
+  cost_complexity(),
+  levels = 15
+)
+
+set.seed(777)
+
+bag_fits <- bag_wkf |>
+  tune_grid(
+    resamples = bike_train_folds,
+    grid = bag_grid,
+    metrics = model_metrics
+  )
+```
+
+```{r}
+bag_fits |>
+  collect_metrics() |>
+  filter(.metric == "rmse") |>
+  ggplot(
+    aes(
+      x = cost_complexity,
+      y = mean
+    )
+  ) +
+  geom_line() +
+  geom_point() +
+  scale_x_log10() +
+  labs(
+    title = "Bagged Tree Tuning Results",
+    x = "Cost-complexity parameter",
+    y = "Cross-validation RMSE"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+bag_best_params <- bag_fits |>
+  select_best(metric = "rmse")
+
+bag_best_params
+```
+
+# Tuned random forest model
+
+```{r}
+rf_mod <- rand_forest(
+  mtry = tune(),
+  trees = 1000,
+  min_n = 5
+) |>
+  set_engine(
+    "ranger",
+    importance = "impurity"
+  ) |>
+  set_mode("regression")
+
+rf_wkf <- workflow() |>
+  add_recipe(MLR_recipe1) |>
+  add_model(rf_mod)
+
+rf_grid <- grid_regular(
+  mtry(range = c(2L, 9L)),
+  levels = 7
+)
+
+set.seed(777)
+
+rf_fits <- rf_wkf |>
+  tune_grid(
+    resamples = bike_train_folds,
+    grid = rf_grid,
+    metrics = model_metrics
+  )
+```
+
+```{r}
+rf_fits |>
+  collect_metrics() |>
+  filter(.metric == "rmse") |>
+  ggplot(
+    aes(
+      x = mtry,
+      y = mean
+    )
+  ) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Random Forest Tuning Results",
+    x = "Number of predictors randomly sampled at each split",
+    y = "Cross-validation RMSE"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+rf_best_params <- rf_fits |>
+  select_best(metric = "rmse")
+
+rf_best_params
+```
+
+# Final model evaluation
+
+```{r}
+final_metrics <- metric_set(
+  rmse,
+  mae
+)
+```
+
+## Final MLR model
+
+The best MLR workflow was already selected using cross-validation, so it does not need to be finalized.
+
+```{r}
+MLR_last_fit <- best_MLR_wkf |>
+  last_fit(
+    split = bike_split,
+    metrics = final_metrics
+  )
+
+MLR_test_results <- MLR_last_fit |>
+  collect_metrics() |>
+  filter(
+    .metric %in% c("rmse", "mae")
+  ) |>
+  mutate(
+    model = "MLR"
+  )
+
+MLR_test_results
+```
+
+## Final LASSO model
+
+```{r}
+lasso_final_wkf <- lasso_wkf |>
+  finalize_workflow(
+    lasso_best_params
+  )
+
+lasso_last_fit <- lasso_final_wkf |>
+  last_fit(
+    split = bike_split,
+    metrics = final_metrics
+  )
+
+lasso_test_results <- lasso_last_fit |>
+  collect_metrics() |>
+  filter(
+    .metric %in% c("rmse", "mae")
+  ) |>
+  mutate(
+    model = "LASSO"
+  )
+
+lasso_test_results
+```
+
+## Final regression tree model
+
+```{r}
+tree_final_wkf <- tree_wkf |>
+  finalize_workflow(
+    tree_best_params
+  )
+
+tree_last_fit <- tree_final_wkf |>
+  last_fit(
+    split = bike_split,
+    metrics = final_metrics
+  )
+
+tree_test_results <- tree_last_fit |>
+  collect_metrics() |>
+  filter(
+    .metric %in% c("rmse", "mae")
+  ) |>
+  mutate(
+    model = "Regression Tree"
+  )
+
+tree_test_results
+```
+
+## Final bagged tree model
+
+```{r}
+bag_final_wkf <- bag_wkf |>
+  finalize_workflow(
+    bag_best_params
+  )
+
+bag_last_fit <- bag_final_wkf |>
+  last_fit(
+    split = bike_split,
+    metrics = final_metrics
+  )
+
+bag_test_results <- bag_last_fit |>
+  collect_metrics() |>
+  filter(
+    .metric %in% c("rmse", "mae")
+  ) |>
+  mutate(
+    model = "Bagged Tree"
+  )
+
+bag_test_results
+```
+
+## Final random forest model
+
+```{r}
+rf_final_wkf <- rf_wkf |>
+  finalize_workflow(
+    rf_best_params
+  )
+
+rf_last_fit <- rf_final_wkf |>
+  last_fit(
+    split = bike_split,
+    metrics = final_metrics
+  )
+
+rf_test_results <- rf_last_fit |>
+  collect_metrics() |>
+  filter(
+    .metric %in% c("rmse", "mae")
+  ) |>
+  mutate(
+    model = "Random Forest"
+  )
+
+rf_test_results
+```
+
+# Compare all final models on the test set
+
+Based on the comparison of RMSE and MAE result: For RMSE, 2641.162\< 2791.728\< 2982.294\< 37015.008\< 37438.965, thus, multiple linear regression is the best fit model. And for MAE, 2073.456\< 2127.305\< 2294.013\< 2931.951\< 2981.046, thus, multiple linear regression is the best fit model.
+
+```{r}
+test_results <- bind_rows(
+  MLR_test_results,
+  lasso_test_results,
+  tree_test_results,
+  bag_test_results,
+  rf_test_results) |>
+  select(
+    model,
+    .metric,
+    .estimate
+  )
+
+test_results
+```
+
+```{r}
+test_results_wide <- test_results |>
+  pivot_wider(
+    names_from = .metric,
+    values_from = .estimate) |>
+  arrange(rmse)
+
+test_results_wide
+```
+
+```{r}
+test_results |>
+  ggplot(
+    aes(
+      x = reorder(model, .estimate),
+      y = .estimate
+    )
+  ) +
+  geom_col() +
+  coord_flip() +
+  facet_wrap(
+    ~ .metric,
+    scales = "free_x"
+  ) +
+  labs(
+    title = "Final Model Performance on the Test Set",
+    x = NULL,
+    y = "Metric value"
+  ) +
+  theme_minimal()
+```
+
+# Extract and summarize the final model fits
+
+## Final MLR coefficients
+
+```{r}
+MLR_coefficients <- MLR_last_fit |>
+  extract_fit_parsnip() |>
+  tidy()
+
+MLR_coefficients
+```
+
+## Final LASSO coefficients
+
+Only nonzero LASSO coefficients are displayed.
+
+```{r}
+lasso_engine <- lasso_last_fit |>
+  extract_fit_engine()
+
+lasso_coefficients <- lasso_engine |>
+  tidy(
+    s = lasso_best_params$penalty
+  ) |>
+  filter(
+    estimate != 0
+  ) |>
+  arrange(
+    desc(abs(estimate))
+  )
+
+lasso_coefficients
+```
+
+## Final regression tree plot
+
+```{r}
+#| fig-width: 12
+#| fig-height: 8
+
+tree_engine <- tree_last_fit |>
+  extract_fit_engine()
+
+rpart.plot(
+  tree_engine,
+  type = 2,
+  extra = 101,
+  fallen.leaves = TRUE,
+  roundint = FALSE,
+  main = "Final Regression Tree"
+)
+```
+
+## Bagged tree variable-importance plot
+
+Permutation importance is used for the bagged tree. A predictor is important when randomly shuffling it causes a larger increase in RMSE.
+
+```{r}
+bag_fitted_wkf <- bag_last_fit |>
+  extract_workflow()
+set.seed(777)
+
+bag_importance <- vi_permute(
+  object = bag_fitted_wkf,
+  feature_names = setdiff(
+    names(bike_train),
+    "bike_count" ),
+  train = bike_train,
+  target = "bike_count",
+  metric = "rmse",
+  smaller_is_better = TRUE,
+  nsim = 5,
+  pred_wrapper = function(object, newdata) {
+    predict(
+      object,
+      new_data = newdata
+    )$.pred
+  })
+
+bag_importance
+# set.seed(777)
+# 
+# bag_importance <- vi_permute(
+#   object = bag_last_fit,
+#   feature_names = setdiff(
+#     names(bike_train),
+#     "bike_count"
+#   ),
+#   train = bike_train,
+#   target = "bike_count",
+#   metric = "rmse",
+#   smaller_is_better = TRUE,
+#   nsim = 5,
+#   pred_wrapper = function(object, newdata) {
+#     predict(
+#       object,
+#       new_data = newdata
+#     )$.pred
+#   }
+# )
+# 
+# bag_importance
+```
+
+```{r}
+bag_importance |>
+  slice_max(
+    order_by = Importance,
+    n = 15) |>
+  ggplot(aes(x = Importance,y = reorder(Variable, Importance))) +
+  geom_col() +
+  labs(title = "Variable Importance: Bagged Tree",x = "Increase in RMSE after permutation",y = NULL) +
+  theme_minimal()
+```
+
+## Random forest variable-importance plot
+
+```{r}
+rf_importance <- rf_last_fit |>
+  extract_fit_parsnip() |>
+  vip::vi()
+
+rf_importance
+```
+
+```{r}
+rf_importance |>
+  slice_max(
+    order_by = Importance,
+    n = 15 ) |>
+  ggplot(aes(x = Importance,y = reorder(Variable, Importance) ) ) +
+  geom_col() +
+  labs(
+    title = "Variable Importance: Random Forest",
+    x = "Impurity importance",
+    y = NULL) +
+  theme_minimal()
+```
+
+# Fit the overall best model to the entire dataset
+
+The model with the smallest test-set RMSE is selected as the overall best model.
+
+```{r}
+overall_best_name <- test_results |>
+  filter(.metric == "rmse") |>
+  slice_min(
+    order_by = .estimate,
+    n = 1,
+    with_ties = FALSE) |>
+  pull(model)
+
+overall_best_name
+```
+
+```{r}
+final_workflows <- list(
+  MLR = best_MLR_wkf,
+  LASSO = lasso_final_wkf,
+  `Regression Tree` = tree_final_wkf,
+  `Bagged Tree` = bag_final_wkf,
+  `Random Forest` = rf_final_wkf
+)
+
+overall_best_workflow <- final_workflows[[overall_best_name]]
+
+overall_best_full_fit <- overall_best_workflow |>
+  fit(data = bike_daily)
+
+overall_best_full_fit
+```
+
+# Conclusion
+
+```{r}
+best_test_metrics <- test_results_wide |>
+  filter(
+    model == overall_best_name
+  )
+
+best_test_metrics
+```
+
+The table above reports the test-set RMSE and MAE for the overall best model.

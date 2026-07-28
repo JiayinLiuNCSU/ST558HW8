@@ -1,0 +1,86 @@
+[
+  {
+    "objectID": "HW8.html",
+    "href": "HW8.html",
+    "title": "ST558_HW8",
+    "section": "",
+    "text": "library(tidyverse)\nlibrary(lubridate)\nlibrary(tidymodels)\nlibrary(glmnet)\nlibrary(rpart)\nlibrary(rpart.plot)\nlibrary(baguette)\nlibrary(ranger)\nlibrary(vip)\nlibrary(broom)\n\ntidymodels_prefer()"
+  },
+  {
+    "objectID": "HW8.html#compare-the-mlr-models-using-cross-validation-rmse",
+    "href": "HW8.html#compare-the-mlr-models-using-cross-validation-rmse",
+    "title": "ST558_HW8",
+    "section": "Compare the MLR models using cross-validation RMSE",
+    "text": "Compare the MLR models using cross-validation RMSE\n\nMLR_cv_results &lt;- bind_rows(\n  MLR_fit1 |&gt;\n    collect_metrics() |&gt;\n    mutate(model = \"MLR Recipe 1\"),\n  MLR_fit2 |&gt;\n    collect_metrics() |&gt;\n    mutate(model = \"MLR Recipe 2\"),\n  MLR_fit3 |&gt;\n    collect_metrics() |&gt;\n    mutate(model = \"MLR Recipe 3\")\n) |&gt;\n  select(model, .metric, mean, std_err)\n\nMLR_cv_results\n\n# A tibble: 6 × 4\n  model        .metric  mean std_err\n  &lt;chr&gt;        &lt;chr&gt;   &lt;dbl&gt;   &lt;dbl&gt;\n1 MLR Recipe 1 mae     3310.    132.\n2 MLR Recipe 1 rmse    4271.    169.\n3 MLR Recipe 2 mae     2291.    163.\n4 MLR Recipe 2 rmse    3217.    287.\n5 MLR Recipe 3 mae     2262.    151.\n6 MLR Recipe 3 rmse    3139.    277.\n\n\n\nbest_MLR_name &lt;- MLR_cv_results |&gt;\n  filter(.metric == \"rmse\") |&gt;\n  slice_min(\n    order_by = mean,\n    n = 1,\n    with_ties = FALSE\n  ) |&gt;\n  pull(model)\n\nMLR_workflows &lt;- list(\n  \"MLR Recipe 1\" = MLR_wkf1,\n  \"MLR Recipe 2\" = MLR_wkf2,\n  \"MLR Recipe 3\" = MLR_wkf3\n)\n\nbest_MLR_wkf &lt;- MLR_workflows[[best_MLR_name]]\n\nbest_MLR_name\n\n[1] \"MLR Recipe 3\""
+  },
+  {
+    "objectID": "HW8.html#final-mlr-model",
+    "href": "HW8.html#final-mlr-model",
+    "title": "ST558_HW8",
+    "section": "Final MLR model",
+    "text": "Final MLR model\nThe best MLR workflow was already selected using cross-validation, so it does not need to be finalized.\n\nMLR_last_fit &lt;- best_MLR_wkf |&gt;\n  last_fit(\n    split = bike_split,\n    metrics = final_metrics\n  )\n\nMLR_test_results &lt;- MLR_last_fit |&gt;\n  collect_metrics() |&gt;\n  filter(\n    .metric %in% c(\"rmse\", \"mae\")\n  ) |&gt;\n  mutate(\n    model = \"MLR\"\n  )\n\nMLR_test_results\n\n# A tibble: 2 × 5\n  .metric .estimator .estimate .config         model\n  &lt;chr&gt;   &lt;chr&gt;          &lt;dbl&gt; &lt;chr&gt;           &lt;chr&gt;\n1 rmse    standard       2641. pre0_mod0_post0 MLR  \n2 mae     standard       2073. pre0_mod0_post0 MLR"
+  },
+  {
+    "objectID": "HW8.html#final-lasso-model",
+    "href": "HW8.html#final-lasso-model",
+    "title": "ST558_HW8",
+    "section": "Final LASSO model",
+    "text": "Final LASSO model\n\nlasso_final_wkf &lt;- lasso_wkf |&gt;\n  finalize_workflow(\n    lasso_best_params\n  )\n\nlasso_last_fit &lt;- lasso_final_wkf |&gt;\n  last_fit(\n    split = bike_split,\n    metrics = final_metrics\n  )\n\nlasso_test_results &lt;- lasso_last_fit |&gt;\n  collect_metrics() |&gt;\n  filter(\n    .metric %in% c(\"rmse\", \"mae\")\n  ) |&gt;\n  mutate(\n    model = \"LASSO\"\n  )\n\nlasso_test_results\n\n# A tibble: 2 × 5\n  .metric .estimator .estimate .config         model\n  &lt;chr&gt;   &lt;chr&gt;          &lt;dbl&gt; &lt;chr&gt;           &lt;chr&gt;\n1 rmse    standard       3705. pre0_mod0_post0 LASSO\n2 mae     standard       2932. pre0_mod0_post0 LASSO"
+  },
+  {
+    "objectID": "HW8.html#final-regression-tree-model",
+    "href": "HW8.html#final-regression-tree-model",
+    "title": "ST558_HW8",
+    "section": "Final regression tree model",
+    "text": "Final regression tree model\n\ntree_final_wkf &lt;- tree_wkf |&gt;\n  finalize_workflow(\n    tree_best_params\n  )\n\ntree_last_fit &lt;- tree_final_wkf |&gt;\n  last_fit(\n    split = bike_split,\n    metrics = final_metrics\n  )\n\ntree_test_results &lt;- tree_last_fit |&gt;\n  collect_metrics() |&gt;\n  filter(\n    .metric %in% c(\"rmse\", \"mae\")\n  ) |&gt;\n  mutate(\n    model = \"Regression Tree\"\n  )\n\ntree_test_results\n\n# A tibble: 2 × 5\n  .metric .estimator .estimate .config         model          \n  &lt;chr&gt;   &lt;chr&gt;          &lt;dbl&gt; &lt;chr&gt;           &lt;chr&gt;          \n1 rmse    standard       3739. pre0_mod0_post0 Regression Tree\n2 mae     standard       2981. pre0_mod0_post0 Regression Tree"
+  },
+  {
+    "objectID": "HW8.html#final-bagged-tree-model",
+    "href": "HW8.html#final-bagged-tree-model",
+    "title": "ST558_HW8",
+    "section": "Final bagged tree model",
+    "text": "Final bagged tree model\n\nbag_final_wkf &lt;- bag_wkf |&gt;\n  finalize_workflow(\n    bag_best_params\n  )\n\nbag_last_fit &lt;- bag_final_wkf |&gt;\n  last_fit(\n    split = bike_split,\n    metrics = final_metrics\n  )\n\nbag_test_results &lt;- bag_last_fit |&gt;\n  collect_metrics() |&gt;\n  filter(\n    .metric %in% c(\"rmse\", \"mae\")\n  ) |&gt;\n  mutate(\n    model = \"Bagged Tree\"\n  )\n\nbag_test_results\n\n# A tibble: 2 × 5\n  .metric .estimator .estimate .config         model      \n  &lt;chr&gt;   &lt;chr&gt;          &lt;dbl&gt; &lt;chr&gt;           &lt;chr&gt;      \n1 rmse    standard       2982. pre0_mod0_post0 Bagged Tree\n2 mae     standard       2294. pre0_mod0_post0 Bagged Tree"
+  },
+  {
+    "objectID": "HW8.html#final-random-forest-model",
+    "href": "HW8.html#final-random-forest-model",
+    "title": "ST558_HW8",
+    "section": "Final random forest model",
+    "text": "Final random forest model\n\nrf_final_wkf &lt;- rf_wkf |&gt;\n  finalize_workflow(\n    rf_best_params\n  )\n\nrf_last_fit &lt;- rf_final_wkf |&gt;\n  last_fit(\n    split = bike_split,\n    metrics = final_metrics\n  )\n\nrf_test_results &lt;- rf_last_fit |&gt;\n  collect_metrics() |&gt;\n  filter(\n    .metric %in% c(\"rmse\", \"mae\")\n  ) |&gt;\n  mutate(\n    model = \"Random Forest\"\n  )\n\nrf_test_results\n\n# A tibble: 2 × 5\n  .metric .estimator .estimate .config         model        \n  &lt;chr&gt;   &lt;chr&gt;          &lt;dbl&gt; &lt;chr&gt;           &lt;chr&gt;        \n1 rmse    standard       2792. pre0_mod0_post0 Random Forest\n2 mae     standard       2127. pre0_mod0_post0 Random Forest"
+  },
+  {
+    "objectID": "HW8.html#final-mlr-coefficients",
+    "href": "HW8.html#final-mlr-coefficients",
+    "title": "ST558_HW8",
+    "section": "Final MLR coefficients",
+    "text": "Final MLR coefficients\n\nMLR_coefficients &lt;- MLR_last_fit |&gt;\n  extract_fit_parsnip() |&gt;\n  tidy()\n\nMLR_coefficients\n\n# A tibble: 29 × 5\n   term                            estimate std.error statistic  p.value\n   &lt;chr&gt;                              &lt;dbl&gt;     &lt;dbl&gt;     &lt;dbl&gt;    &lt;dbl&gt;\n 1 (Intercept)                        9304.     2167.     4.29  2.57e- 5\n 2 season_Spring                      7250.     2297.     3.16  1.80e- 3\n 3 season_Summer                     27057.     2104.    12.9   5.49e-29\n 4 season_Autumn                     11648.     2344.     4.97  1.29e- 6\n 5 holiday_Holiday                   -2176.     1299.    -1.68  9.52e- 2\n 6 day_type_Weekday                   2466.      419.     5.89  1.31e- 8\n 7 season_Spring_x_holiday_Holiday   -3269.     2638.    -1.24  2.17e- 1\n 8 season_Summer_x_holiday_Holiday   -1361.     2460.    -0.553 5.81e- 1\n 9 season_Autumn_x_holiday_Holiday   -3163.     2168.    -1.46  1.46e- 1\n10 season_Spring_x_temperature        9610.     2583.     3.72  2.49e- 4\n# ℹ 19 more rows"
+  },
+  {
+    "objectID": "HW8.html#final-lasso-coefficients",
+    "href": "HW8.html#final-lasso-coefficients",
+    "title": "ST558_HW8",
+    "section": "Final LASSO coefficients",
+    "text": "Final LASSO coefficients\nOnly nonzero LASSO coefficients are displayed.\n\nlasso_engine &lt;- lasso_last_fit |&gt;\n  extract_fit_engine()\n\nlasso_coefficients &lt;- lasso_engine |&gt;\n  tidy(\n    s = lasso_best_params$penalty\n  ) |&gt;\n  filter(\n    estimate != 0\n  ) |&gt;\n  arrange(\n    desc(abs(estimate))\n  )\n\nlasso_coefficients\n\n# A tibble: 669 × 5\n   term         step estimate lambda dev.ratio\n   &lt;chr&gt;       &lt;dbl&gt;    &lt;dbl&gt;  &lt;dbl&gt;     &lt;dbl&gt;\n 1 (Intercept)     1   17461.  7538.    0     \n 2 (Intercept)     2   17461.  6868.    0.0984\n 3 (Intercept)     3   17461.  6258.    0.195 \n 4 (Intercept)     4   17461.  5702.    0.282 \n 5 (Intercept)     5   17461.  5196.    0.355 \n 6 (Intercept)     6   17461.  4734.    0.415 \n 7 (Intercept)     7   17461.  4314.    0.465 \n 8 (Intercept)     8   17461.  3930.    0.506 \n 9 (Intercept)     9   17461.  3581.    0.541 \n10 (Intercept)    10   17461.  3263.    0.569 \n# ℹ 659 more rows"
+  },
+  {
+    "objectID": "HW8.html#final-regression-tree-plot",
+    "href": "HW8.html#final-regression-tree-plot",
+    "title": "ST558_HW8",
+    "section": "Final regression tree plot",
+    "text": "Final regression tree plot\n\ntree_engine &lt;- tree_last_fit |&gt;\n  extract_fit_engine()\n\nrpart.plot(\n  tree_engine,\n  type = 2,\n  extra = 101,\n  fallen.leaves = TRUE,\n  roundint = FALSE,\n  main = \"Final Regression Tree\"\n)"
+  },
+  {
+    "objectID": "HW8.html#bagged-tree-variable-importance-plot",
+    "href": "HW8.html#bagged-tree-variable-importance-plot",
+    "title": "ST558_HW8",
+    "section": "Bagged tree variable-importance plot",
+    "text": "Bagged tree variable-importance plot\nPermutation importance is used for the bagged tree. A predictor is important when randomly shuffling it causes a larger increase in RMSE.\n\nbag_fitted_wkf &lt;- bag_last_fit |&gt;\n  extract_workflow()\nset.seed(777)\n\nbag_importance &lt;- vi_permute(\n  object = bag_fitted_wkf,\n  feature_names = setdiff(\n    names(bike_train),\n    \"bike_count\" ),\n  train = bike_train,\n  target = \"bike_count\",\n  metric = \"rmse\",\n  smaller_is_better = TRUE,\n  nsim = 5,\n  pred_wrapper = function(object, newdata) {\n    predict(\n      object,\n      new_data = newdata\n    )$.pred\n  })\n\nbag_importance\n\n# A tibble: 11 × 3\n   Variable              Importance  StDev\n   &lt;chr&gt;                      &lt;dbl&gt;  &lt;dbl&gt;\n 1 date                        65.9  13.1 \n 2 season                     934.  113.  \n 3 holiday                     13.2   3.13\n 4 rainfall                   600.   55.9 \n 5 snowfall                    10.5   2.19\n 6 temperature               8368.  315.  \n 7 humidity                    79.6  19.8 \n 8 wind_speed                  73.3  15.8 \n 9 visibility                  96.5  17.1 \n10 dew_point_temperature      114.    4.67\n11 solar_radiation           3512.  341.  \n\n# set.seed(777)\n# \n# bag_importance &lt;- vi_permute(\n#   object = bag_last_fit,\n#   feature_names = setdiff(\n#     names(bike_train),\n#     \"bike_count\"\n#   ),\n#   train = bike_train,\n#   target = \"bike_count\",\n#   metric = \"rmse\",\n#   smaller_is_better = TRUE,\n#   nsim = 5,\n#   pred_wrapper = function(object, newdata) {\n#     predict(\n#       object,\n#       new_data = newdata\n#     )$.pred\n#   }\n# )\n# \n# bag_importance\n\n\nbag_importance |&gt;\n  slice_max(\n    order_by = Importance,\n    n = 15) |&gt;\n  ggplot(aes(x = Importance,y = reorder(Variable, Importance))) +\n  geom_col() +\n  labs(title = \"Variable Importance: Bagged Tree\",x = \"Increase in RMSE after permutation\",y = NULL) +\n  theme_minimal()"
+  },
+  {
+    "objectID": "HW8.html#random-forest-variable-importance-plot",
+    "href": "HW8.html#random-forest-variable-importance-plot",
+    "title": "ST558_HW8",
+    "section": "Random forest variable-importance plot",
+    "text": "Random forest variable-importance plot\n\nrf_importance &lt;- rf_last_fit |&gt;\n  extract_fit_parsnip() |&gt;\n  vip::vi()\n\nrf_importance\n\n# A tibble: 13 × 2\n   Variable                Importance\n   &lt;chr&gt;                        &lt;dbl&gt;\n 1 temperature           13720670430.\n 2 solar_radiation        4204568116.\n 3 dew_point_temperature  3772506763.\n 4 rainfall               1099402728.\n 5 season_Autumn           772575306.\n 6 humidity                692879301.\n 7 visibility              423791163.\n 8 wind_speed              357155622.\n 9 season_Spring           197144289.\n10 day_type_Weekday        127359720.\n11 season_Summer            89780700.\n12 holiday_Holiday          40664729.\n13 snowfall                 24390432.\n\n\n\nrf_importance |&gt;\n  slice_max(\n    order_by = Importance,\n    n = 15 ) |&gt;\n  ggplot(aes(x = Importance,y = reorder(Variable, Importance) ) ) +\n  geom_col() +\n  labs(\n    title = \"Variable Importance: Random Forest\",\n    x = \"Impurity importance\",\n    y = NULL) +\n  theme_minimal()"
+  }
+]
